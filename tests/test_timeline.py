@@ -83,7 +83,7 @@ def test_direct_media_clock_is_authoritative_and_auto_loads(tmp_path, monkeypatc
 
     monkeypatch.setattr(timeline_module, 'poll_vlc', lambda *a, **k: MediaSnapshot(
         'VLC', True, 'playing', 7.25, 20.0, 1.0, str(media), media.name))
-    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579)
+    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579, '/tmp/mpvsocket')
     snap = t.snapshot()
     assert snap['loaded'] is True
     assert snap['file'] == 'Example Movie.funscript'
@@ -104,9 +104,9 @@ def test_direct_media_seek_updates_without_pattern_reacquire(tmp_path, monkeypat
     t = FunscriptTimeline(clock=FakeClock())
     t.configure_media(auto_load_script=True)
     t.set_clock_mode(FunscriptTimeline.CLOCK_VLC)
-    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579)
+    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579, '/tmp/mpvsocket')
     assert t.position_seconds() == 2.0
-    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579)
+    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579, '/tmp/mpvsocket')
     assert t.position_seconds() == 16.0
 
 
@@ -121,7 +121,7 @@ def test_direct_media_clock_extrapolates_between_polls(tmp_path, monkeypatch):
     t = FunscriptTimeline(clock=c)
     t.configure_media(auto_load_script=True)
     t.set_clock_mode(FunscriptTimeline.CLOCK_VLC)
-    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579)
+    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579, '/tmp/mpvsocket')
     assert t.position_seconds() == 5.0
     c.advance(2.5)
     assert abs(t.position_seconds() - 7.5) < 1e-6
@@ -138,7 +138,7 @@ def test_paused_direct_media_clock_does_not_extrapolate(tmp_path, monkeypatch):
     t = FunscriptTimeline(clock=c)
     t.configure_media(auto_load_script=True)
     t.set_clock_mode(FunscriptTimeline.CLOCK_VLC)
-    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579)
+    t._media_poll_worker(FunscriptTimeline.CLOCK_VLC, '127.0.0.1', 8080, '', 13579, '/tmp/mpvsocket')
     c.advance(4.0)
     assert t.position_seconds() == 5.0
 
@@ -155,12 +155,12 @@ def test_direct_clock_marks_repeated_playing_position_stale(tmp_path, monkeypatc
     t = FunscriptTimeline(clock=c)
     t.configure_media(auto_load_script=True)
     t.set_clock_mode(FunscriptTimeline.CLOCK_MPC)
-    t._media_poll_worker(FunscriptTimeline.CLOCK_MPC, '127.0.0.1', 8080, '', 13579)
+    t._media_poll_worker(FunscriptTimeline.CLOCK_MPC, '127.0.0.1', 8080, '', 13579, '/tmp/mpvsocket')
     c.advance(1.0)
-    t._media_poll_worker(FunscriptTimeline.CLOCK_MPC, '127.0.0.1', 8080, '', 13579)
+    t._media_poll_worker(FunscriptTimeline.CLOCK_MPC, '127.0.0.1', 8080, '', 13579, '/tmp/mpvsocket')
     assert t.metadata()['media_clock_health'] in {'checking', 'live'}
     c.advance(1.2)
-    t._media_poll_worker(FunscriptTimeline.CLOCK_MPC, '127.0.0.1', 8080, '', 13579)
+    t._media_poll_worker(FunscriptTimeline.CLOCK_MPC, '127.0.0.1', 8080, '', 13579, '/tmp/mpvsocket')
     snap = t.snapshot()
     assert snap['media_clock_health'] == 'stale'
     assert snap['clock_authoritative'] is False

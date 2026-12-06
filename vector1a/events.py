@@ -4,14 +4,16 @@ Stdlib-only YAML subset loader (no PyYAML). Matches offline Event Builder
 semantics for supported axes: volume, volume-prostate, pulse_frequency,
 pulse_width, frequency, alpha, beta, e1–e4, sensor_suppression. Extract
 composites bake hub–spoke motion at expand time via extract_composite
-(SCD ~dur or L0 beat-sync siblings).
+(SCD ~dur, or L0 beat-sync siblings).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
 import math
+import os
 from pathlib import Path
+import sys
 import threading
 from typing import Any, Sequence
 
@@ -58,7 +60,50 @@ DEFAULT_NORMALIZATION = {
     "sensor_suppression": {"max": 100.0},
 }
 
-_BUNDLED_DEFINITIONS = Path(__file__).with_name("event_definitions.yml")
+_DEFINITIONS_NAME = "event_definitions.yml"
+_ALLOWLIST_NAME = "director_event_allowlist.yml"
+_DEFAULT_DIRECTOR_EXCLUDE = ("tranquil", "test_slaps")
+_DEFAULT_DIRECTOR_MIN_SECONDS = 2.0
+_DEFAULT_DIRECTOR_MAX_SECONDS = 600.0
+
+
+def linux_user_config_dir() -> Path:
+    """``~/.config/Vector1A`` (or ``$LOCALAPPDATA/Vector1A`` when entry sets it)."""
+    base = os.environ.get("LOCALAPPDATA", "").strip()
+    if base:
+        return Path(base).expanduser() / "Vector1A"
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    root = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
+    return root / "Vector1A"
+
+
+def resolve_bundled_config(name: str, module_dir: Path, frozen: bool,
+                           executable: Path) -> Path:
+    """Return the YAML file Vector should read for *name*.
+
+    On Linux, prefer an editable copy under ``~/.config/Vector1A`` when present
+    (AppImage bundle is read-only). A frozen Windows exe prefers *name* beside
+    *executable* when that file exists. Otherwise use the copy next to this
+    module: the source tree, or the copy packed inside the binary.
+    """
+    if os.name != "nt":
+        user_copy = linux_user_config_dir() / name
+        if user_copy.is_file():
+            return user_copy
+    if frozen:
+        beside_exe = executable.with_name(name)
+        if beside_exe.is_file():
+            return beside_exe
+    return module_dir / name
+
+
+def bundled_config_path(name: str) -> Path:
+    return resolve_bundled_config(
+        name,
+        module_dir=Path(__file__).resolve().parent,
+        frozen=bool(getattr(sys, "frozen", False)),
+        executable=Path(sys.executable),
+    )
 
 
 class EventError(Exception):
@@ -267,6 +312,11 @@ _ORGASM_COUNTDOWN_EVENTS = frozenset({
 _ORGASM_BASE_SEG_MS = 25867.0   # default orgasm enable → fade
 _ORGASM_BASE_GOODBOY_MS = 5000.0
 
+# cascade_cum: run-up fixed; hold fills remaining duration (no L0 motion).
+_CASCADE_CUM_EVENTS = frozenset({
+    "cascade_cum",
+})
+
 
 def _derive_orgasm_countdown_params(final_params: dict[str, Any],
                                     event_name: str) -> None:
@@ -303,6 +353,87 @@ def _derive_orgasm_countdown_params(final_params: dict[str, Any],
 
     final_params["seg_orgasm_ms"] = int(round(seg_orgasm_ms))
     final_params["goodboy_duration_ms"] = int(round(goodboy_duration_ms))
+
+
+def _derive_cascade_cum_params(final_params: dict[str, Any],
+                               event_name: str) -> None:
+    """Derive hold, cascade wave timing, and climax modulation helpers.
+
+    hold_ms = duration_ms - orgasm_offset_ms
+    wave_ms = orgasm_offset_ms / n_waves  (n_waves fixed at 4)
+    pulse/width mod center+amplitude so presence sine can invert-align.
+    Run-up lands at runup_frac of boosts; climax snaps both axes to full.
+    """
+    if event_name not in _CASCADE_CUM_EVENTS:
+        return
+
+    n_waves = 4
+    try:
+        duration_ms = float(final_params.get("duration_ms", 0))
+        orgasm_offset_ms = float(final_params.get("orgasm_offset_ms", 8000))
+        ramp_ms = float(final_params.get("ramp_ms", 400))
+        min_wave_ms = float(final_params.get("min_wave_ms", 2000))
+        volume_boost = float(final_params.get("volume_boost", 0.28))
+        volume_prostate_boost = float(
+            final_params.get("volume_prostate_boost", 0.14))
+        runup_frac = float(final_params.get("runup_frac", 0.92))
+        pulse_rate = float(final_params.get("pulse_rate", 105))
+        goodboy_pulse_rate = float(final_params.get("goodboy_pulse_rate", 27))
+        goodboy_pulse_width = float(final_params.get("goodboy_pulse_width", 50))
+        pulse_width_trough = float(final_params.get("pulse_width_trough", 35))
+    except (TypeError, ValueError) as exc:
+        raise EventError(
+            f"Event '{event_name}': invalid cascade_cum params: {exc}"
+        ) from exc
+
+    if not (0.0 < runup_frac <= 1.0):
+        raise EventError(
+            f"Event '{event_name}': runup_frac ({runup_frac:g}) must be in "
+            f"(0, 1]."
+        )
+
+    min_runup = n_waves * max(min_wave_ms, 1.0)
+    if orgasm_offset_ms < min_runup:
+        raise EventError(
+            f"Event '{event_name}': orgasm_offset_ms ({orgasm_offset_ms:g}) "
+            f"must be at least n_waves × min_wave_ms ({min_runup:g}) to keep "
+            f"cascade waves slow."
+        )
+
+    min_duration = orgasm_offset_ms + max(ramp_ms, 1.0)
+    if duration_ms < min_duration:
+        raise EventError(
+            f"Event '{event_name}': duration_ms ({duration_ms:g}) must be at "
+            f"least orgasm_offset_ms + ramp_ms ({min_duration:g})."
+        )
+
+    wave_ms = int(round(orgasm_offset_ms / n_waves))
+    final_params["hold_ms"] = int(round(duration_ms - orgasm_offset_ms))
+    final_params["wave_ms"] = wave_ms
+    final_params["wave_ms_2"] = wave_ms * 2
+    final_params["wave_ms_3"] = wave_ms * 3
+
+    # Run-up lands at runup_frac of boosts; climax snaps both axes to full.
+    volume_runup = volume_boost * runup_frac
+    volume_prostate_runup = volume_prostate_boost * runup_frac
+    final_params["volume_runup"] = volume_runup
+    final_params["volume_prostate_runup"] = volume_prostate_runup
+
+    # Cascade peaks / dips (land on near-max by end of wave 4)
+    final_params["vol_peak_1"] = volume_runup * 0.40
+    final_params["vol_dip_1"] = volume_runup * 0.15
+    final_params["vol_peak_2"] = volume_runup
+    final_params["pros_peak_1"] = volume_prostate_runup * 0.45
+    final_params["pros_dip_1"] = volume_prostate_runup * 0.15
+    final_params["pros_peak_2"] = volume_prostate_runup
+
+    # Climax layer gate: pulse/width only (volume stays flat at boosts)
+    final_params["pulse_mod_center"] = (pulse_rate + goodboy_pulse_rate) / 2.0
+    final_params["pulse_mod_amplitude"] = abs(pulse_rate - goodboy_pulse_rate) / 2.0
+    final_params["width_mod_center"] = (
+        goodboy_pulse_width + pulse_width_trough) / 2.0
+    final_params["width_mod_amplitude"] = abs(
+        goodboy_pulse_width - pulse_width_trough) / 2.0
 
 
 def _substitute_token(value: Any, final_params: dict[str, Any],
@@ -418,7 +549,7 @@ class ScheduledTrigger:
 
 def load_definitions(path: Path | None = None
                      ) -> tuple[dict[str, Any], dict[str, dict[str, float]]]:
-    definitions_path = Path(path) if path else _BUNDLED_DEFINITIONS
+    definitions_path = Path(path) if path else bundled_config_path(_DEFINITIONS_NAME)
     data = load_yaml_file(definitions_path)
     if not isinstance(data, dict) or "definitions" not in data:
         raise EventError(
@@ -435,6 +566,101 @@ def load_definitions(path: Path | None = None
         if isinstance(value, dict):
             merged[key] = {**merged.get(key, {}), **value}
     return definitions, merged
+
+
+def _humanize_director_event_id(event_id: str) -> str:
+    return str(event_id).replace("_", " ").replace("-", " ")
+
+
+def load_director_event_policy(
+        definitions_path: Path | str | None = None,
+        allowlist_path: Path | str | None = None,
+) -> tuple[dict[str, tuple[str, str, float]], dict[str, dict[str, Any]], float, float]:
+    """Build the Director event catalogue from definitions minus an exclude list.
+
+    Returns ``(catalog, param_overrides, min_seconds, max_seconds)`` where
+    ``catalog`` maps event id → ``(label, description, default_duration_seconds)``.
+    """
+    definitions, _normalization = load_definitions(
+        Path(definitions_path) if definitions_path else None)
+    policy_path = (
+        Path(allowlist_path) if allowlist_path else bundled_config_path(_ALLOWLIST_NAME))
+    if policy_path.is_file():
+        raw = load_yaml_file(policy_path)
+        if raw is None:
+            data: dict[str, Any] = {}
+        elif not isinstance(raw, dict):
+            raise EventError(
+                "Director event allowlist must be a YAML mapping.")
+        else:
+            data = raw
+    else:
+        data = {
+            "exclude": list(_DEFAULT_DIRECTOR_EXCLUDE),
+            "duration_seconds": {
+                "minimum": _DEFAULT_DIRECTOR_MIN_SECONDS,
+                "maximum": _DEFAULT_DIRECTOR_MAX_SECONDS,
+            },
+        }
+
+    exclude_raw = data.get("exclude") or []
+    if not isinstance(exclude_raw, list):
+        raise EventError("Director allowlist 'exclude' must be a list.")
+    exclude = {str(name).strip() for name in exclude_raw if str(name).strip()}
+
+    duration = data.get("duration_seconds") or {}
+    if duration and not isinstance(duration, dict):
+        raise EventError("Director allowlist 'duration_seconds' must be a mapping.")
+    try:
+        min_seconds = float(duration.get("minimum", _DEFAULT_DIRECTOR_MIN_SECONDS))
+        max_seconds = float(duration.get("maximum", _DEFAULT_DIRECTOR_MAX_SECONDS))
+    except (TypeError, ValueError) as exc:
+        raise EventError(
+            f"Director allowlist duration bounds are invalid: {exc}") from exc
+    if not (0 < min_seconds <= max_seconds):
+        raise EventError(
+            "Director allowlist duration minimum must be > 0 and ≤ maximum.")
+
+    overrides_raw = data.get("param_overrides") or {}
+    if not isinstance(overrides_raw, dict):
+        raise EventError("Director allowlist 'param_overrides' must be a mapping.")
+    param_overrides: dict[str, dict[str, Any]] = {}
+    for event_id, params in overrides_raw.items():
+        if isinstance(params, dict):
+            param_overrides[str(event_id)] = dict(params)
+
+    meta_raw = data.get("events") or {}
+    if meta_raw and not isinstance(meta_raw, dict):
+        raise EventError("Director allowlist 'events' must be a mapping.")
+
+    catalog: dict[str, tuple[str, str, float]] = {}
+    for event_id, definition in definitions.items():
+        name = str(event_id)
+        if name in exclude or not isinstance(definition, dict):
+            continue
+        default_params = definition.get("default_params") or {}
+        if not isinstance(default_params, dict):
+            default_params = {}
+        try:
+            default_seconds = float(default_params.get("duration_ms", 10_000)) / 1000.0
+        except (TypeError, ValueError):
+            default_seconds = 10.0
+        default_seconds = min(max_seconds, max(min_seconds, default_seconds))
+
+        meta = meta_raw.get(name) if isinstance(meta_raw, dict) else None
+        if not isinstance(meta, dict):
+            meta = {}
+        label = str(meta.get("label") or _humanize_director_event_id(name))
+        description = str(meta.get("description") or "")
+        if "default_duration_seconds" in meta:
+            try:
+                default_seconds = float(meta["default_duration_seconds"])
+            except (TypeError, ValueError):
+                pass
+            default_seconds = min(max_seconds, max(min_seconds, default_seconds))
+        catalog[name] = (label, description, default_seconds)
+
+    return catalog, param_overrides, min_seconds, max_seconds
 
 
 def _append_resolved_step(
@@ -561,6 +787,7 @@ def expand_named_event(
         final_params.update(params)
     _derive_step_ratio_params(final_params, event_name)
     _derive_orgasm_countdown_params(final_params, event_name)
+    _derive_cascade_cum_params(final_params, event_name)
     try:
         derive_extract_params(final_params, event_name)
     except ValueError as exc:
@@ -796,11 +1023,91 @@ def evaluate_step(base: float, position_ms: int, step: ActiveStep,
     return base
 
 
+# ---------------------------------------------------------------------------
+# Event volume headroom
+# ---------------------------------------------------------------------------
+
+VOLUME_HEADROOM_AXES = frozenset({"volume", "volume-prostate"})
+VOLUME_HEADROOM_IGNORED_EVENTS = frozenset({"test_slaps"})
+VOLUME_HEADROOM_CAP = 0.5
+#: Fallback when the Director allowlist yields nothing to scan (``cum`` peak).
+VOLUME_HEADROOM_DIRECTOR_FALLBACK = 0.30
+
+
+def _param_float(params: dict[str, Any], key: str, default: float = 0.0) -> float:
+    try:
+        value = params.get(key, default)
+        return default if value is None else float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def peak_additive_volume_delta(
+        step: ActiveStep,
+        normalization: dict[str, dict[str, float]] | None = None) -> float:
+    """Largest upward additive volume contribution *step* can reach.
+
+    Overwrite steps replace the base rather than adding to it, so they need no
+    reserved room and score 0.
+    """
+    if step.axis not in VOLUME_HEADROOM_AXES:
+        return 0.0
+    params = step.params
+    if str(params.get("mode", "additive")) != "additive":
+        return 0.0
+    norm = normalization or DEFAULT_NORMALIZATION
+    if step.operation == "apply_linear_change":
+        start = normalize_value(
+            step.axis, _param_float(params, "start_value"), norm)
+        end = normalize_value(
+            step.axis,
+            _param_float(params, "end_value", _param_float(params, "start_value")),
+            norm)
+        return max(0.0, start, end)
+    if step.operation == "apply_modulation":
+        offset = normalize_value(
+            step.axis, _param_float(params, "max_level_offset"), norm)
+        amplitude = normalize_value(
+            step.axis, _param_float(params, "amplitude"), norm)
+        return max(0.0, offset + abs(amplitude))
+    return 0.0
+
+
+def compute_event_volume_headroom(
+        steps: Sequence[ActiveStep],
+        *,
+        normalization: dict[str, dict[str, float]] | None = None,
+        ignore_names: frozenset[str] | set[str] = VOLUME_HEADROOM_IGNORED_EVENTS,
+        cap: float = VOLUME_HEADROOM_CAP,
+) -> tuple[float, str | None]:
+    """Max per-event additive volume delta across *steps*, with the winner name.
+
+    Overlapping windows are not summed; the single largest event wins.
+    """
+    best = 0.0
+    winner: str | None = None
+    for step in steps:
+        if step.event_name in ignore_names:
+            continue
+        delta = peak_additive_volume_delta(step, normalization)
+        if delta > best:
+            best = delta
+            winner = step.event_name
+    return min(cap, best), winner
+
+
+def scale_volume_for_event_headroom(volume: float, headroom: float) -> float:
+    """Shrink *volume* so additive events have ``headroom`` left to climb into."""
+    reserved = min(VOLUME_HEADROOM_CAP, max(0.0, float(headroom)))
+    return min(1.0, max(0.0, float(volume) * (1.0 - reserved)))
+
+
 class EventEngine:
     """Load definitions + `.events.yml` and evaluate supported axes per sample."""
 
     def __init__(self, definitions_path: Path | str | None = None) -> None:
-        self.definitions_path = Path(definitions_path) if definitions_path else _BUNDLED_DEFINITIONS
+        self.definitions_path = (
+            Path(definitions_path) if definitions_path else bundled_config_path(_DEFINITIONS_NAME))
         self.definitions: dict[str, Any] = {}
         self.normalization: dict[str, dict[str, float]] = dict(DEFAULT_NORMALIZATION)
         self.loaded = LoadedEvents()
@@ -871,6 +1178,35 @@ class EventEngine:
     def pending_trigger_count(self) -> int:
         with self._trigger_lock:
             return len(self._triggers)
+
+    def file_volume_headroom(self) -> tuple[float, str | None]:
+        """Auto headroom for the currently loaded ``.events.yml``."""
+        return compute_event_volume_headroom(
+            self.loaded.steps, normalization=self.normalization)
+
+    def volume_headroom_for_names(
+            self, names: Sequence[str],
+            params_by_name: dict[str, dict[str, Any]] | None = None,
+    ) -> tuple[float, str | None]:
+        """Auto headroom over named definitions (Director allowlist, no file)."""
+        if not self.definitions:
+            try:
+                self.reload_definitions()
+            except EventError:
+                return 0.0, None
+        steps: list[ActiveStep] = []
+        for name in names:
+            if name in VOLUME_HEADROOM_IGNORED_EVENTS or name not in self.definitions:
+                continue
+            params = (params_by_name or {}).get(name)
+            try:
+                expanded, _ = expand_named_event(
+                    name, dict(params or {}), self.definitions)
+            except EventError:
+                continue
+            steps.extend(expanded)
+        return compute_event_volume_headroom(
+            steps, normalization=self.normalization)
 
     def schedule_trigger(self, name: str, params: dict[str, Any] | None,
                          activate_at: float) -> bool:

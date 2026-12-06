@@ -2,7 +2,9 @@
 from collections import deque
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, messagebox
+
+from . import native_dialogs
 
 from .output_desk import OutputDesk
 from .handy_panel import RangeControl, bind_offset_editor, configure_range_handle, show_handy
@@ -235,7 +237,7 @@ class OutputPanel:
             self.vscript.set(self.source.control.script.name)
 
     def open_file(self, key):
-        path = filedialog.askopenfilename(parent=self.window, title="Choose output script",
+        path = native_dialogs.askopenfilename(parent=self.window, title="Choose output script",
                                          filetypes=(("Funscript / VacuGlide script", "*.funscript *.json"),))
         if path:
             self.act(lambda: self.load(key, path))

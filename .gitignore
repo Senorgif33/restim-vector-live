@@ -3,6 +3,7 @@ __pycache__/
 .venv/
 venv/
 dist/
+dist-appimage/
 build/
 *.spec
 .idea/

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Vector 1A
+Comment=Live MultiFunPlayer L0 to dual-ReStim motion bridge
+Exec=Vector1A
+Icon=vector1a
+Categories=AudioVideo;
+Terminal=false
+StartupNotify=true

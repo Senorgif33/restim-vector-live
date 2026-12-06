@@ -89,7 +89,11 @@ class Civet:
         try:
             from bleak import BleakScanner, BleakClient
         except ModuleNotFoundError as exc:
-            raise RuntimeError("Civet Bluetooth support is missing for this Python. Use Windows source release with Python 3.13 x64 and its bundled dependencies.") from exc
+            raise RuntimeError(
+                "Civet Bluetooth support is missing for this Python. "
+                "Install bleak (and on Linux ensure BlueZ/D-Bus work). "
+                "Windows source releases bundle Bleak for Python 3.13 x64."
+            ) from exc
         found = await BleakScanner.discover(timeout=6, return_adv=True)
         if self.stop_event.is_set():
             return

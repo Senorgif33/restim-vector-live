@@ -1,0 +1,118 @@
+name: Publish alpha96-sg3 packages
+on:
+  push:
+    branches: [release/1.6.0-alpha96-sg3]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install ".[test,preview]"
+      - run: python -m pytest -q
+      - run: python -m compileall -q vector1a packaging standalone_entry.py
+  package-windows:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify source version
+        shell: pwsh
+        run: |
+          $version = python -c "from vector1a import __version__; print(__version__)"
+          if ($version -ne '1.6.0-alpha96-sg3') { throw 'This workflow only publishes alpha96-sg3' }
+      - name: Download hash-locked Windows dependencies
+        run: |
+          python -m pip download --no-deps --only-binary=:all: --require-hashes -r packaging/windows-py313-requirements.txt --dest wheels
+      - name: Build and inspect the source package
+        run: |
+          python packaging/build_custom_source.py --wheel-dir wheels --output dist
+          python packaging/check_archives.py
+      - name: Smoke-test the extracted source entry point without output
+        shell: pwsh
+        run: |
+          $check = Join-Path $env:RUNNER_TEMP 'alpha96-sg3-source-check'
+          Expand-Archive -LiteralPath 'dist/Vector1A-1.6.0-alpha96-sg3-source-windows.zip' -DestinationPath $check
+          $entry = Join-Path $check 'Vector1A-1.6.0-alpha96-sg3/standalone_entry.py'
+          python -I (Join-Path $check 'Vector1A-1.6.0-alpha96-sg3/check_bluetooth_dependencies.py')
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled Bluetooth dependency check failed' }
+          python -I $entry --smoke-test
+          if ($LASTEXITCODE -ne 0) { throw 'Source entry-point smoke test failed' }
+      - name: Upload Windows source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-source
+          path: |
+            dist/Vector1A-1.6.0-alpha96-sg3-source-windows.zip
+            dist/Vector1A-1.6.0-alpha96-sg3-source-windows.zip.sha256
+  package-linux:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Verify source version
+        run: |
+          version="$(python -c 'from vector1a import __version__; print(__version__)')"
+          test "$version" = '1.6.0-alpha96-sg3'
+      - name: Build AppImage
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse2
+          chmod +x packaging/build_appimage.sh packaging/AppRun
+          ./packaging/build_appimage.sh
+      - name: Upload Linux AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: |
+            dist/Vector1A-1.6.0-alpha96-sg3-x86_64.AppImage
+            dist/Vector1A-1.6.0-alpha96-sg3-x86_64.AppImage.sha256
+  publish:
+    needs: [package-windows, package-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-out
+      - name: Stage release assets
+        run: |
+          mkdir -p dist
+          find dist-out -type f -print
+          cp dist-out/windows-source/* dist/
+          cp dist-out/linux-appimage/* dist/
+          ls -la dist
+      - name: Publish prerelease at this tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.6.0-alpha96-sg3 \
+            dist/Vector1A-1.6.0-alpha96-sg3-source-windows.zip \
+            dist/Vector1A-1.6.0-alpha96-sg3-source-windows.zip.sha256 \
+            dist/Vector1A-1.6.0-alpha96-sg3-x86_64.AppImage \
+            dist/Vector1A-1.6.0-alpha96-sg3-x86_64.AppImage.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease --latest=false \
+            --title 'Vector 1A — v96-sg3: fork port on alpha96 + Linux AppImage' \
+            --notes-file RELEASE_NOTES_1.6.0-alpha96-sg3.md

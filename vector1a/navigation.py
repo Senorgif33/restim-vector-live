@@ -1,4 +1,5 @@
 """Main-window navigation and grouped actions; no signal or persistence changes."""
+import os
 import tkinter as tk
 from tkinter import ttk
 
@@ -35,6 +36,14 @@ def build_navigation(app):
 
     navigation = ttk.Frame(header)
     navigation.grid(row=1,column=0,sticky='ew',pady=(6,0))
+    help_actions = [
+        ('Setup guide', app.show_setup_guide),
+        ('Volume response', app.show_volume_guide),
+        ('Motion controls', app.show_motion_guide),
+        ('Primary spatial controls', app.show_four_phase_guide),
+    ]
+    if os.name != 'nt':
+        help_actions.append(('Open config folder', app._open_config_folder))
     groups = (
         ('Session',(('Session startup',app.show_session_startup),('Director',app.show_director_window),
                     ('Motion + intensity',lambda:show_outputs(app)),
@@ -46,8 +55,7 @@ def build_navigation(app):
         ('Connections',(('MFP input panel',lambda:jump_to_section(app,'MultiFunPlayer input')),
                         ('ReStim output panel',lambda:jump_to_section(app,'ReStim output')),
                         ('MFP axes',app.show_axis_routing),('Connection log',app.show_connection_log))),
-        ('Help',(('Setup guide',app.show_setup_guide),('Volume response',app.show_volume_guide),
-                  ('Motion controls',app.show_motion_guide),('Primary spatial controls',app.show_four_phase_guide))),
+        ('Help', tuple(help_actions)),
     )
     app.navigation_menus = {}
     for label, actions in groups:

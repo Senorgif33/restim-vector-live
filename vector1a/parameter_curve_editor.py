@@ -69,6 +69,8 @@ class ParameterCurveEditor:
         grid.bind('<Configure>',lambda event:self.graph_canvas.configure(scrollregion=self.graph_canvas.bbox('all')))
         self.graph_canvas.bind('<Configure>',lambda event:self.graph_canvas.itemconfigure(window_id,width=event.width))
         self.window.bind('<MouseWheel>',self.scroll_graphs,add='+')
+        self.window.bind('<Button-4>',self.scroll_graphs,add='+')
+        self.window.bind('<Button-5>',self.scroll_graphs,add='+')
         self.panes.add(graph_panel,weight=3)
         composite_panel=tk.Frame(self.panes,bg=CARD,padx=12,pady=10)
         self.panes.add(composite_panel,weight=2)
@@ -143,7 +145,15 @@ class ParameterCurveEditor:
             widget=widget.master
             if widget is None:return
         if self.graph_canvas.yview()[1]-self.graph_canvas.yview()[0]>=.999:return
-        self.graph_canvas.yview_scroll(-3 if event.delta>0 else 3,'units')
+        delta=getattr(event,'delta',0)
+        if delta:
+            self.graph_canvas.yview_scroll(-3 if delta>0 else 3,'units')
+        elif getattr(event,'num',None)==4:
+            self.graph_canvas.yview_scroll(-3,'units')
+        elif getattr(event,'num',None)==5:
+            self.graph_canvas.yview_scroll(3,'units')
+        else:
+            return
         return 'break'
 
     def focus_parameter(self,key):
