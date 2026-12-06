@@ -3,7 +3,9 @@ from dataclasses import replace
 from pathlib import Path
 from time import monotonic
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
+
+from . import native_dialogs
 
 from .settings import settings_path
 from .vacuglide_control import MODES, PLAYHEAD_MODES, SCRIPT_MODES, VACUUM_INTERVALS, VacuGlideControl
@@ -527,7 +529,7 @@ class Editor:
         if not self.confirm_discard(replacing_live=self.follows_script_live()):
             return
         try:
-            selected = filedialog.askopenfilename(parent=self.window, initialdir=self.folder(),
+            selected = native_dialogs.askopenfilename(parent=self.window, initialdir=self.folder(),
                                                   filetypes=[("VacuGlide scripts", "*.json")])
             if selected:
                 script = Script.load(selected)
@@ -568,7 +570,7 @@ class Editor:
             return False
         try:
             default = "".join(c for c in self.script.name if c.isalnum() or c in " -_").strip() or "VacuGlide script"
-            selected = filedialog.asksaveasfilename(parent=self.window, initialdir=self.folder(),
+            selected = native_dialogs.asksaveasfilename(parent=self.window, initialdir=self.folder(),
                                                     initialfile=default + ".json", defaultextension=".json",
                                                     filetypes=[("VacuGlide scripts", "*.json")])
             if selected and Path(selected).resolve() == EXAMPLE.resolve():

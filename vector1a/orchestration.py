@@ -53,6 +53,9 @@ class SessionOrchestrator:
             elif IS_WINDOWS:
                 # .lnk and other ShellExecute targets retain normal Windows behavior.
                 os.startfile(str(path))  # type: ignore[attr-defined]
+            elif path.suffix.lower() == ".desktop" or not os.access(path, os.X_OK):
+                opener = "xdg-open"
+                subprocess.Popen([opener, str(path)], cwd=cwd)
             else:
                 subprocess.Popen([str(path)], cwd=cwd)
             self._launched_targets.add(normalized)

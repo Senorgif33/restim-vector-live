@@ -4,7 +4,9 @@ from pathlib import Path
 import shutil
 import webbrowser
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import messagebox, ttk
+
+from . import native_dialogs
 
 from .handy_control import MODES, TEMPOS
 from .handy_script import MotionScript, curated_scripts
@@ -392,7 +394,7 @@ class HandyPanel:
         self.selected.set(next((name for name, item in self.catalog.items() if item == Path(path)), script.name))
 
     def choose_file(self):
-        return filedialog.askopenfilename(parent=self.window, title="Open Handy or VacuGlide script",
+        return native_dialogs.askopenfilename(parent=self.window, title="Open Handy or VacuGlide script",
             filetypes=(("Position / speed scripts", "*.funscript *.json"), ("All files", "*.*")))
 
     def open_script(self):

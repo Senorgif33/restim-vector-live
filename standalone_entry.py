@@ -12,7 +12,12 @@ if sys.version_info[:2] == (3, 13) and platform.machine().lower() in ('amd64', '
     deps = ROOT / 'dependencies'
     if deps.is_dir():
         sys.path.insert(0, str(deps))
-os.environ['LOCALAPPDATA'] = str(ROOT / 'profile')
+if os.name == 'nt':
+    os.environ['LOCALAPPDATA'] = str(ROOT / 'profile')
+else:
+    # Share AppImage/Gear Lever config: ~/.config/Vector1A
+    from vector1a.xdg_config import configure_linux_profile, seed_linux_config_yaml
+    seed_linux_config_yaml(configure_linux_profile())
 
 
 def main():

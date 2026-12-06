@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# AppImage entry: run the PyInstaller onedir binary with Tcl/Tk paths set.
+set -euo pipefail
+HERE="$(dirname "$(readlink -f "${0}")")"
+BIN="${HERE}/usr/bin"
+APP="${BIN}/Vector1A"
+
+# PyInstaller may ship Tcl/Tk under _internal; point the interpreter at them.
+INTERNAL="${APP}/_internal"
+if [[ -d "${INTERNAL}" ]]; then
+  for tcl in "${INTERNAL}"/tcl[0-9]* "${INTERNAL}"/lib/tcl[0-9]*; do
+    if [[ -d "${tcl}" ]]; then
+      export TCL_LIBRARY="${tcl}"
+      break
+    fi
+  done
+  for tk in "${INTERNAL}"/tk[0-9]* "${INTERNAL}"/lib/tk[0-9]*; do
+    if [[ -d "${tk}" ]]; then
+      export TK_LIBRARY="${tk}"
+      break
+    fi
+  done
+fi
+
+export PATH="${APP}:${PATH}"
+exec "${APP}/Vector1A" "$@"

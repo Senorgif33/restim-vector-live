@@ -20,8 +20,15 @@ def build_scrollable_semantics(window):
     def wheel(event):
         if event.widget.winfo_class() in ('TSpinbox','Spinbox','TCombobox','Text','Scale','TScale'):return
         delta=getattr(event,'delta',0)
-        if delta:canvas.yview_scroll(-3 if delta>0 else 3,'units');return 'break'
+        if delta:
+            canvas.yview_scroll(-3 if delta>0 else 3,'units');return 'break'
+        if getattr(event,'num',None)==4:
+            canvas.yview_scroll(-3,'units');return 'break'
+        if getattr(event,'num',None)==5:
+            canvas.yview_scroll(3,'units');return 'break'
     window.bind('<MouseWheel>',wheel,add='+')
+    window.bind('<Button-4>',wheel,add='+')
+    window.bind('<Button-5>',wheel,add='+')
     window.semantic_canvas=canvas
     return body
 
